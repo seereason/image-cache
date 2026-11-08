@@ -37,7 +37,7 @@ import Data.SafeCopy (SafeCopy(version, kind), extension, Migrate(MigrateFrom, m
 import Data.Serialize ( Serialize(..) )
 import GHC.Generics ( Generic )
 import GHC.Stack (CallStack, callStack, emptyCallStack, HasCallStack)
-import Text.PrettyPrint.HughesPJClass ( Pretty(pPrint), prettyShow, text )
+import Text.PrettyPrint.HughesPJClass ( Pretty(pPrint), text )
 
 #if !__GHCJS__ && !(defined(javascript_HOST_ARCH) || defined(wasm32_HOST_ARCH))
 import Control.Exception (fromException, IOException, SomeException)
@@ -83,6 +83,7 @@ import System.FilePath ((</>), takeDirectory)
 import System.FilePath.Extra ( writeFileReadable )
 import System.Log.Logger ( Priority(..) )
 import System.Posix.Files (createLink, removeLink)
+import Text.PrettyPrint.HughesPJClass (prettyShow)
 #endif
 
 -- * ImageStats
