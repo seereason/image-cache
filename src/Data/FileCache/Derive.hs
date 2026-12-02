@@ -56,8 +56,9 @@ import Data.FileCache.FileCacheTop ( FileCacheTop(FileCacheTop), fileCacheTop )
 import Data.FileCache.FileError
   ( FileError(NoShapeFromKey, DamagedOriginalFile, MissingOriginalFile, MissingDerivedEntry,
               CacheDamageMigrated, MissingOriginalEntry, UnexpectedException), CacheFlag(RetryErrors) )
+import Data.FileCache.ImageCrop ( ImageCrop(AutoTrim) )
 import Data.FileCache.ImageFile ( ImageFile(..), ImageReady(ImageReady, _imageFile, _imageShape) )
-import Data.FileCache.ImageIO ( editImage', InputOutput(Bytes, Temporary), MakeByteString(makeByteString), scaleImage', uprightImage' )
+import Data.FileCache.ImageIO ( editImage', InputOutput(Bytes, Temporary), MakeByteString(makeByteString), scaleImage', trimImage', uprightImage' )
 import Data.FileCache.ImageKey
   ( ImageKey(..), ImagePath(ImagePath), originalKey, shapeFromKey,
     HasFileType(imageType), FileType, imageShape, HasImageShapeM(imageShapeM),
@@ -514,6 +515,13 @@ buildImageBytes source key@(ImageScaled sz dpi key') = do
       scaled :: Maybe InputOutput
         <- liftEither =<< liftIO (runExceptT (scaleImage' tmp (fromRat sc) result (imageType shape)))
       pure $ maybe (key'', result) (key,) scaled
+buildImageBytes source key@(ImageCropped AutoTrim key') = do
+  (key'', result) <- buildImageBytes source key'
+  bs <- makeByteString result
+  shape <- imageShapeM bs
+  FileCacheTop top <- fileCacheTop <$> ask
+  trimmed <- liftEither =<< liftIO (runExceptT (trimImage' (top </> "tmp") result (imageType shape)))
+  pure $ maybe (key'', result) (key,) trimmed
 buildImageBytes source key@(ImageCropped crop key') = do
   (key'', result) <- buildImageBytes source key'
   bs <- makeByteString result

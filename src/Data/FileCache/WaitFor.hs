@@ -91,4 +91,4 @@ setMapM f s =
 -- | Like @if@, but where the test can be monadic.
 {-# INLINABLE ifM #-}
 ifM :: Monad m => m Bool -> m a -> m a -> m a
-ifM b t f = do b <- b; if b then t else f
+ifM mb t f = do b <- mb; if b then t else f

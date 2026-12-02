@@ -8,6 +8,7 @@ module Data.FileCache.ImageIO
   , uprightImage'
   , scaleImage'
   , editImage'
+  , trimImage'
   , vips_resize
   ) where
 
@@ -47,6 +48,7 @@ import SeeReason.Errors (ConvertError, fromIO, tryError)
 import SeeReason.Log (alog, alogDrop, Priority(INFO))
 import System.Directory (createDirectoryIfMissing)
 import System.Exit ( ExitCode(..) )
+import Text.Read (readMaybe)
 import System.IO (Handle, hFlush, hClose)
 import System.IO.Temp (emptyTempFile, withSystemTempFile, openTempFile, withTempFile{-, writeTempFile-})
 import System.Log.Logger ( Priority(DEBUG, {-INFO,-} ERROR) )
@@ -426,6 +428,55 @@ scaleImage' tmp sc input typ = do
           -- outbytes <- BS.readFile outpath
           pure $ Just $ Temporary outpath
 
+-- | Trim an image's blank margins ('AutoTrim'): @vips find_trim@
+-- finds the box the content is in, and @vips crop@ cuts it out.  vips
+-- keeps the file type, so a transparent PNG stays transparent.  Its
+-- @threshold@ is how far from the background a pixel must be to count
+-- as content; at 30 the dust and the faint marks on a scanned
+-- signature do not.  Transparent pixels count as background.  Nothing
+-- if there is no margin, or no content.
+trimImage' ::
+  forall e.
+  (Member FileError e, ConvertError SomeException (Either SomeException (OneOf e)), HasCallStack)
+  => FilePath
+  -> InputOutput
+  -> FileType
+  -> ExceptT (OneOf e) IO (Maybe InputOutput)
+trimImage' _ _ PDF = throwMember @_ @e $ CannotCrop PDF
+trimImage' _ _ CSV = throwMember @_ @e $ CannotCrop CSV
+trimImage' _ _ Unknown = throwMember @_ @e $ CannotCrop Unknown
+trimImage' tmp input typ = do
+  liftIO $ createDirectoryIfMissing True tmp
+  case input of
+    Temporary inpath -> trim inpath
+    Bytes bytes ->
+      withTempFile tmp "input.XXXXXXXXXX" $ \inpath inh -> do
+        fromIO $ BS.hPutStr inh bytes >> hFlush inh >> hClose inh
+        trim inpath
+  where
+    trim :: FilePath -> ExceptT (OneOf e) IO (Maybe InputOutput)
+    trim inpath = do
+      box <- run (proc "vips" ["find_trim", inpath, "--threshold", "30"])
+      header <- (<>) <$> run (proc "vipsheader" ["-f", "width", inpath]) <*> run (proc "vipsheader" ["-f", "height", inpath])
+      case (traverse readMaybe (words box), traverse readMaybe (words header)) of
+        (Just [l, t, w, h], Just [iw, ih :: Int])
+          | w > (0 :: Int) && h > 0 && (l, t, w, h) /= (0, 0, iw, ih) -> do
+              outpath <- fromIO $ emptyTempFile tmp ("output.XXXXXXXXXX" <> unpack (fileExtension typ))
+              -- keep=icc for the reason 'vips_resize' gives.
+              _ <- run (proc "vips" ["crop", inpath, outpath <> "[keep=icc]", show l, show t, show w, show h])
+              pure $ Just $ Temporary outpath
+        (Just [_, _, _, _], Just [_, _]) -> pure Nothing
+        _ -> throwMember @_ @e (fromString ("trimImage' - unexpected vips output: " <> show (box, header)) :: FileError)
+    run :: CreateProcess -> ExceptT (OneOf e) IO String
+    run cmd = do
+      alog DEBUG (LL.showCreateProcessForUser cmd)
+      (code, out, _err) <- fromIO $ readCreateProcessWithExitCode cmd ""
+      case code of
+        ExitFailure _ -> throwMember @_ @e $ CommandFailure [StartedFrom "trimImage'",
+                                                             CommandCreateProcess cmd,
+                                                             CommandExitCode code]
+        ExitSuccess -> pure (unpack (toStrict (decodeUtf8 out)))
+
 -- | Version of 'withTempFile' that doesn't delete the temporary.
 _withTempFile :: (MonadIO m{-, MonadMask m-}) => FilePath -> String -> (FilePath -> Handle -> m a) -> m a
 _withTempFile path content f = liftIO (openTempFile path content) >>= \(path', handle) -> f path' handle
@@ -462,9 +513,8 @@ data FileOperation =
   }
 
 cut :: ImageRect -> ImageCrop -> Maybe FileOperation
--- Rows and columns of the background colour, which pnmcrop takes from
--- the image's corners, off each edge.
-cut _ PnmCrop = Just (FileOperation {startType = PPM, operation = pathOrStdin "pnmcrop" [], endType = PPM})
+-- 'AutoTrim' is not done here, see 'trimImage''.
+cut _ AutoTrim = Nothing
 cut rect crop =
   case (leftCrop crop, rightCrop crop, topCrop crop, bottomCrop crop) of
     (0, 0, 0, 0) -> Nothing
@@ -479,7 +529,7 @@ cut rect crop =
                           , endType = PPM })
 
 rotate :: ImageCrop -> Maybe FileOperation
-rotate PnmCrop = Nothing
+rotate AutoTrim = Nothing
 rotate crop =
   case rotation crop of
     ThreeHr -> Just (FileOperation {startType = JPEG, operation = pathOrStdin "jpegtran" ["-rotate", "90"], endType = JPEG})
@@ -507,12 +557,14 @@ buildPipeline start (Just op@(FileOperation a cmd b) : ops) end
 -- | Return a pipeline that converts one file type to another
 convert :: FileType -> FileType -> [InputOutput -> CreateProcess]
 convert JPEG PPM = [pathOrStdin "jpegtopnm" []]
-convert GIF PPM = [pathOrStdin "giftpnm" []]
-convert PNG PPM = [pathOrStdin "pngtopnm" []]
+convert GIF PPM = [pathOrStdin "giftopnm" []]
+-- Transparent pixels become white, as they look on the page.  Without
+-- -mix pngtopnm keeps whatever colour they hold, often black.
+convert PNG PPM = [pathOrStdin "pngtopnm" ["-mix", "-background", "white"]]
 convert PPM JPEG = [pathOrStdin "cjpeg" []]
 convert PPM GIF = [pathOrStdin "ppmtogif" []]
 convert PPM PNG = [pathOrStdin "pnmtopng" []]
-convert PNG x = pathOrStdin "pngtopnm" [] : convert PPM x
+convert PNG x = convert PNG PPM ++ convert PPM x
 convert GIF x = pathOrStdin "giftopnm" [] : convert PPM x
 convert a b | a == b = []
 convert a b = error $ "Unknown conversion: " ++ show a ++ " -> " ++ show b

@@ -155,7 +155,7 @@ instance Arbitrary ImageSize where
 instance Arbitrary ImageCrop where
   arbitrary =
     frequency [(9, ImageCrop <$> (abs <$> arbitrary) <*> (abs <$> arbitrary) <*> (abs <$> arbitrary) <*> (abs <$> arbitrary) <*> arbitrary),
-               (1, pure PnmCrop)]
+               (1, pure AutoTrim)]
 
 instance Arbitrary FileType where
   arbitrary = oneof [pure PPM, pure JPEG, pure GIF, pure PNG, pure PDF, pure CSV, pure Unknown]

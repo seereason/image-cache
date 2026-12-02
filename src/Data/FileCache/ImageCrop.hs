@@ -47,30 +47,30 @@ data ImageCrop
       , rightCrop :: Int
       , rotation :: Rotation
       }
-    | PnmCrop
-      -- ^ Whatever border @pnmcrop@ finds: the rows and columns at the
-      -- edges that are all the background colour, which it takes from
-      -- the corners.  How much that is is not known until it has run,
-      -- so a key's predicted shape is the image's uncropped
-      -- ('Data.FileCache.ImageRect.cropImageRect').  No rotation: crop
-      -- with 'ImageCrop' as well for that.
+    | AutoTrim
+      -- ^ Trim the blank margins, as @vips find_trim@ finds them,
+      -- keeping the image's file type and any transparency
+      -- ('Data.FileCache.ImageIO.trimImage'').  How much that is is
+      -- not known until it has run, so a key's predicted shape is the
+      -- image's untrimmed ('Data.FileCache.ImageRect.cropImageRect').
+      -- No rotation: crop with 'ImageCrop' as well for that.
     deriving (Generic, Eq, Ord, Data, Read, Show, Typeable)
 
 instance Default ImageCrop where def = ImageCrop 0 0 0 0 ZeroHr
 instance Serialize ImageCrop where get = safeGet; put = safePut
--- | 2026-12-02.  Added 'PnmCrop'.
+-- | 2026-12-02.  Added 'AutoTrim'.
 instance SafeCopy ImageCrop where kind = extension; version = 2
 instance Pretty ImageCrop where
     pPrint (ImageCrop 0 0 0 0 ZeroHr) = text "(no crop)"
     pPrint (ImageCrop t b l r ZeroHr) = text $ "(crop " <> show (b, l) <> " -> " <> show (t, r) <> ")"
     pPrint (ImageCrop t b l r rot) = text $ "(crop " <> show (b, l) <> " -> " <> show (t, r) <> ", rot " ++ show rot ++ ")"
-    pPrint PnmCrop = text "(pnmcrop)"
+    pPrint AutoTrim = text "(auto trim)"
 
 instance Migrate ImageCrop where
   type MigrateFrom ImageCrop = ImageCrop_1
   migrate (ImageCrop_1 t b l r rot) = ImageCrop t b l r rot
 
--- | The type before 'PnmCrop', frozen so 'Migrate' can read what
+-- | The type before 'AutoTrim', frozen so 'Migrate' can read what
 -- version 1 wrote.
 data ImageCrop_1
     = ImageCrop_1
@@ -104,7 +104,7 @@ instance PathInfo ImageCrop where
                       (((++) (toPathSegments arg_aAxy))
                          (((++) (toPathSegments arg_aAxz))
                             (((++) (toPathSegments arg_aAxA)) (toPathSegments arg_aAxB)))));
-            PnmCrop -> [pack "pnm-crop"] }
+            AutoTrim -> [pack "auto-trim"] }
       fromPathSegments
         = (ap
              ((ap
@@ -118,7 +118,7 @@ instance PathInfo ImageCrop where
                     fromPathSegments))
                 fromPathSegments))
             fromPathSegments
-          <|> (segment (pack "pnm-crop") >> return PnmCrop)
+          <|> (segment (pack "auto-trim") >> return AutoTrim)
 instance PathInfo Rotation where
       toPathSegments inp_aAyb
         = case inp_aAyb of
