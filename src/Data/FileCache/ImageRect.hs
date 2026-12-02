@@ -160,6 +160,9 @@ scaleFromDPI' sz dpi (ImageRect {_imageRectHeight = h, _imageRectWidth = w}) =
 
 cropImageRect :: HasCallStack => ImageCrop -> ImageRect -> ImageRect
 cropImageRect crop rect | crop == def = rect
+-- What pnmcrop takes off is not known until it has run, so no less than
+-- the whole: an image never comes out bigger.
+cropImageRect PnmCrop rect = rect
 cropImageRect (ImageCrop{..}) rect =
   rect {_imageRectWidth = _imageRectWidth rect - (leftCrop + rightCrop),
         _imageRectHeight = _imageRectHeight rect - (topCrop + bottomCrop) }

@@ -462,6 +462,9 @@ data FileOperation =
   }
 
 cut :: ImageRect -> ImageCrop -> Maybe FileOperation
+-- Rows and columns of the background colour, which pnmcrop takes from
+-- the image's corners, off each edge.
+cut _ PnmCrop = Just (FileOperation {startType = PPM, operation = pathOrStdin "pnmcrop" [], endType = PPM})
 cut rect crop =
   case (leftCrop crop, rightCrop crop, topCrop crop, bottomCrop crop) of
     (0, 0, 0, 0) -> Nothing
@@ -476,6 +479,7 @@ cut rect crop =
                           , endType = PPM })
 
 rotate :: ImageCrop -> Maybe FileOperation
+rotate PnmCrop = Nothing
 rotate crop =
   case rotation crop of
     ThreeHr -> Just (FileOperation {startType = JPEG, operation = pathOrStdin "jpegtran" ["-rotate", "90"], endType = JPEG})

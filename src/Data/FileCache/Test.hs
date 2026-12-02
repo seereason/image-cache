@@ -37,7 +37,7 @@ import Prelude hiding (show)
 import SeeReason.Errors (throwMember, tryMember)
 import System.IO ( hFlush, stdout )
 import Test.HUnit ( assertEqual, Test(..) )
-import Test.QuickCheck ( Arbitrary(arbitrary), Gen, elements, listOf1, oneof, withMaxSuccess, quickCheck )
+import Test.QuickCheck ( Arbitrary(arbitrary), Gen, elements, frequency, listOf1, oneof, withMaxSuccess, quickCheck )
 import Web.Routes ( fromPathInfo, toPathInfo )
 import Web.Routes.QuickCheck ( pathInfoInverse_prop )
 
@@ -153,7 +153,9 @@ instance Arbitrary ImageSize where
   arbitrary = (ImageSize <$> arbitrary <*> ((approx . abs) <$> arbitrary) <*> arbitrary)
 
 instance Arbitrary ImageCrop where
-  arbitrary = ImageCrop <$> (abs <$> arbitrary) <*> (abs <$> arbitrary) <*> (abs <$> arbitrary) <*> (abs <$> arbitrary) <*> arbitrary
+  arbitrary =
+    frequency [(9, ImageCrop <$> (abs <$> arbitrary) <*> (abs <$> arbitrary) <*> (abs <$> arbitrary) <*> (abs <$> arbitrary) <*> arbitrary),
+               (1, pure PnmCrop)]
 
 instance Arbitrary FileType where
   arbitrary = oneof [pure PPM, pure JPEG, pure GIF, pure PNG, pure PDF, pure CSV, pure Unknown]
