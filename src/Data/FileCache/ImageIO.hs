@@ -314,8 +314,15 @@ instance MakeByteString InputOutput where
 --
 --     > readCreateProcessWithExitCode (vips_resize 0.5 "/home/dsf/Downloads/005832283_00146.jpg" "/tmp/out.jpg") ""
 --     (ExitSuccess,"","")
+-- | The resized image keeps only the original's colour profile.  vips
+-- copies all of its metadata by default, Exif included, and an Exif
+-- block giving the original's dimensions and carrying its thumbnail is
+-- wrong for the resized image: xdvipdfmx believed it, and drew such an
+-- image several times the size LaTeX had made room for -- not even the
+-- image itself but, apparently, the thumbnail.  Orientation goes with
+-- the Exif, which is harmless: what is scaled is the upright image.
 vips_resize :: Double -> FilePath -> FilePath -> CreateProcess
-vips_resize sc fin fout = proc "vips" ["resize", fin, fout, showFFloat (Just 6) sc ""]
+vips_resize sc fin fout = proc "vips" ["resize", fin, fout <> "[keep=icc]", showFFloat (Just 6) sc ""]
 
 -- | Build an image resized by decoding, applying pnmscale, and then
 -- re-encoding.  The new image inherits attributes of the old (other
