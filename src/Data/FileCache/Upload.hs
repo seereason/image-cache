@@ -15,7 +15,7 @@ import qualified Data.ByteString.Lazy as BS (ByteString, empty)
 import Data.Digest.Pure.MD5 ( md5 )
 import Data.FileCache.CacheMap ( ImageCached(ImageCached) )
 import Data.FileCache.File
-import Data.FileCache.FileCache ( fileCachePath, fileCachePathIO, cachePut_ )
+import Data.FileCache.FileCache ( fileCachePath, fileCachePathIO, cachePut_, writeCacheFile )
 import Data.FileCache.FileError
 import Data.FileCache.FileInfo ({-instances-} fileInfoFromPath)
 import Data.FileCache.ImageFile
@@ -30,7 +30,6 @@ import GHC.Stack ( HasCallStack )
 import Prelude hiding (show)
 import SeeReason.Log(alog, alogDrop)
 import System.Directory ( doesFileExist )
-import System.FilePath.Extra ( writeFileReadable )
 import System.Log.Logger ( Priority(..) )
 import SeeReason.Errors ({-throwMember,-} fromIO, tryMember)
 
@@ -119,5 +118,5 @@ buildOriginalImage source x = do
                                 (ImageFileReady img))
       alog DEBUG ("path=" <> show path)
       exists <- fromIO $ doesFileExist path
-      unless exists $ fromIO $ writeFileReadable path bs
+      unless exists $ fromIO $ writeCacheFile path bs
       return img

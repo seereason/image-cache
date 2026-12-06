@@ -18,6 +18,7 @@ module Data.FileCache.FileCache
   , cacheLook, cacheDelete, cacheMap
   , cachePut, cachePut_
   , collectGarbage
+  , writeCacheFile
 #endif
   , runFileCacheT
   ) where
@@ -43,8 +44,12 @@ import Data.Text as T ( unpack )
 -- import Debug.Trace (trace)
 import GHC.Generics (Generic)
 import GHC.Stack (callStack, HasCallStack)
-import System.Directory (createDirectoryIfMissing, doesFileExist)
-import System.FilePath ( (</>), makeRelative, takeDirectory )
+import Control.Exception (onException)
+import qualified Data.ByteString.Lazy as BS (ByteString)
+import System.Directory (createDirectoryIfMissing, doesFileExist, removeFile, renameFile)
+import System.FilePath ( (</>), makeRelative, takeDirectory, takeFileName )
+import System.FilePath.Extra ( writeFileReadable )
+import System.IO (hClose, openTempFile)
 import Web.Routes ( toPathInfo )
 
 #if !__GHCJS__ && !(defined(javascript_HOST_ARCH) || defined(wasm32_HOST_ARCH))
@@ -228,3 +233,22 @@ collectGarbage mp = do
               set (#known . at (path, key)) (Just ()) classified
             False -> pure classified
 #endif
+
+-- | Write a cache file by way of a temporary file in its directory,
+-- renamed into place, so the file at @path@ is never open for writing.
+-- GHC lets one handle at a time write a file and none read it
+-- meanwhile, so writing it in place failed with "resource busy (file
+-- is locked)" whenever it was still open: built twice at once -- a
+-- foreground request and the background queue, or two requests -- or
+-- read lazily just before by 'Data.FileCache.Derive.repairDamagedCache',
+-- whose handle stays open until the read reaches the end.  Two
+-- builders now each rename a whole file, the last one in place; a
+-- reader never sees one half written.
+writeCacheFile :: HasCallStack => FilePath -> BS.ByteString -> IO ()
+writeCacheFile path bs = do
+  let dir = takeDirectory path
+  createDirectoryIfMissing True dir
+  (tmp, h) <- openTempFile dir (takeFileName path <> ".tmp")
+  hClose h
+  (writeFileReadable tmp bs >> renameFile tmp path) `onException` removeFile tmp
+  where _ = callStack

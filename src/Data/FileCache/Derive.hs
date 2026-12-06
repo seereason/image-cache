@@ -51,7 +51,7 @@ import Data.Digest.Pure.MD5 ( md5 )
 import Data.FileCache.Background ( HasTasks, queueTasks )
 import Data.FileCache.CacheMap ( ImageCached(ImageCached) )
 import Data.FileCache.File ( File(File, _fileExt, _fileMessages, _fileChksum, _fileSource), FileSource(Derived, ThePath), HasFileExtension(..) )
-import Data.FileCache.FileCache ( cacheLook, cachePut, cachePut_, fileCachePath, fileCachePathIO, HasFilePath )
+import Data.FileCache.FileCache ( cacheLook, cachePut, cachePut_, fileCachePath, fileCachePathIO, HasFilePath, writeCacheFile )
 import Data.FileCache.FileCacheTop ( FileCacheTop(FileCacheTop), fileCacheTop )
 import Data.FileCache.FileError
   ( FileError(NoShapeFromKey, NoShapeOld, DamagedOriginalFile, MissingOriginalFile, MissingDerivedEntry,
@@ -81,7 +81,6 @@ import SeeReason.Errors ( ConvertError(convertError), fromIO, Member, OneOf, put
 import SeeReason.Log ( alog, alogDrop )
 import System.Directory ( createDirectoryIfMissing, doesFileExist, renameFile )
 import System.FilePath ((</>), takeDirectory)
-import System.FilePath.Extra ( writeFileReadable )
 import System.Log.Logger ( Priority(..) )
 import System.Posix.Files (createLink, removeLink)
 import Text.PrettyPrint.HughesPJClass (prettyShow)
@@ -316,6 +315,10 @@ retryAlways CacheDamageMigrated = True
 retryAlways (MissingOriginalEntry _) = True
 retryAlways (MissingOriginalFile _ _) = True
 retryAlways (DamagedOriginalFile _ _) = True
+-- An IOException from a build is the moment's -- a file busy, a disk
+-- full -- not the image's, so it is not kept: it was the "resource
+-- busy" of two builds at once that, kept, broke an image for good.
+retryAlways (IOException _) = True
 retryAlways _ = False
 
 -- | Was this image built with more pixels than its key now calls for?
@@ -471,7 +474,7 @@ installCacheFile ::
   => FilePath -> InputOutput -> m ()
 installCacheFile path (Bytes bs) = fromIO $ do
   alog DEBUG ("Writing new cache file: " <> show path)
-  writeFileReadable path bs
+  writeCacheFile path bs
 installCacheFile to (Temporary from) = fromIO $ do
   alog DEBUG ("Moving new cache file: " <> show from <> " -> " <> show to)
   createDirectoryIfMissing True (takeDirectory to)
@@ -491,7 +494,7 @@ repairDamagedCache path bs = do
       alog WARNING ("Replacing damaged cache file: " <> show path <>
                                    " length " <> show (BS.length bs') <>
                                    " -> " <> show (BS.length bs))
-      fromIO $ writeFileReadable path bs
+      fromIO $ writeCacheFile path bs
     True ->
       -- The image file already exists and contains what we
       -- expected.  Is this worth a warning?
