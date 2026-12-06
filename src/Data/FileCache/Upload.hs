@@ -32,7 +32,7 @@ import SeeReason.Log(alog, alogDrop)
 import System.Directory ( doesFileExist )
 import System.FilePath.Extra ( writeFileReadable )
 import System.Log.Logger ( Priority(..) )
-import SeeReason.Errors ({-throwMember,-} tryMember)
+import SeeReason.Errors ({-throwMember,-} fromIO, tryMember)
 
 instance (MonadFileCache r e m) => HasImageShapeM m (Checksum, FileType) where
   imageShapeM (csum, typ) = fileCachePath (csum, typ) >>= fileInfoFromPath (Just typ) . (, BS.empty)
@@ -118,6 +118,6 @@ buildOriginalImage source x = do
                                 (ImageOriginal csum _imageShapeType)
                                 (ImageFileReady img))
       alog DEBUG ("path=" <> show path)
-      exists <- liftIO $ doesFileExist path
-      unless exists $ liftIO $ writeFileReadable path bs
+      exists <- fromIO $ doesFileExist path
+      unless exists $ fromIO $ writeFileReadable path bs
       return img

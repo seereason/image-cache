@@ -27,7 +27,7 @@ import Control.Lens ( _1, _2, view )
 import Control.Monad.Except (MonadError)
 -- import Control.Monad.Reader (ReaderT, runReaderT)
 import Control.Monad.RWS ( RWST(runRWST) )
-import Control.Monad.Reader (liftIO, MonadIO, MonadReader(ask))
+import Control.Monad.Reader (MonadReader(ask))
 import Data.FileCache.FileCacheTop
 import Data.FileCache.CacheMap
 import Data.FileCache.File
@@ -51,6 +51,7 @@ import Web.Routes ( toPathInfo )
 import Data.Acid (AcidState)
 import Data.Acid.Advanced (query', update')
 import Data.FileCache.Monads (MonadFileCache)
+import SeeReason.Errors (fromIO)
 import Data.FileCache.Acid
 import System.FilePath.Find as Find ((==?), always, fileType, find)
 import qualified System.FilePath.Find as Find (FileType(RegularFile))
@@ -105,7 +106,7 @@ fileCachePathIO ::
 fileCachePathIO file = do
   path <- fileCachePath file
   let dir = takeDirectory path
-  liftIO $ createDirectoryIfMissing True dir
+  fromIO $ createDirectoryIfMissing True dir
   return path
 #endif
 
@@ -187,12 +188,12 @@ isDerived top path = do
 
 #if !__GHCJS__ && !(defined(javascript_HOST_ARCH) || defined(wasm32_HOST_ARCH))
 collectGarbage ::
-  forall r m. (MonadIO m, MonadReader r m, HasFileCacheTop r)
+  forall r e m. (MonadFileCache r e m)
   => Map ImageKey (Either FileError ImageFile)
   -> m Classified
 collectGarbage mp = do
   FileCacheTop top <- fileCacheTop <$> ask
-  files <- Set.fromList <$> liftIO (find always (fileType ==? Find.RegularFile) top)
+  files <- Set.fromList <$> fromIO (find always (fileType ==? Find.RegularFile) top)
   r :: Classified
     <- ifoldlM f (Classified files mempty mempty mempty mempty) mp
   let (d1, o1) = Set.partition (isDerived top) (orphans r)
@@ -220,7 +221,7 @@ collectGarbage mp = do
             pure $
             set (m path) Nothing $
             set (#errors . at (path, key)) (Just ()) classified
-          Right _i -> liftIO (doesFileExist path) >>= \case
+          Right _i -> fromIO (doesFileExist path) >>= \case
             True ->
               pure $
               set (#orphans . at path) Nothing $

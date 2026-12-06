@@ -1,4 +1,4 @@
--- Unused code that once did image builds in the background
+-- | A queue of tasks, such as image builds, run by a background thread
 
 {-# LANGUAGE DeriveAnyClass, DeriveLift, FunctionalDependencies, GADTs, LambdaCase, OverloadedStrings, PackageImports, RecordWildCards, TemplateHaskell, TupleSections, TypeOperators #-}
 
@@ -19,7 +19,7 @@ module Data.FileCache.Background
 import Control.Concurrent as IO (ThreadId{-, threadDelay-})
 import Control.Concurrent.STM (atomically, flushTQueue, newTQueueIO, readTQueue, TQueue, writeTQueue)
 import Control.Concurrent.Thread (forkIO, Result)
-import Control.Exception ({-AsyncException(ThreadKilled),-} catch, throwIO)
+import Control.Exception ({-AsyncException(ThreadKilled),-} catch, fromException, SomeAsyncException, throwIO, try)
 import Control.Lens
 import Control.Monad (unless)
 import Control.Monad.Catch (MonadCatch, SomeException)
@@ -111,8 +111,16 @@ startTaskQueue queue = do
         Seq.EmptyL -> task chan mempty []
         [] Seq.:< rest -> task chan rest []
         (k : ks) Seq.:< rest -> do
-          _ <- doTask @key queue k
-          alog INFO ("Completed " <> show k <> ", " <> show (Foldable.length ks + sum (fmap Foldable.length rest)) <> " tasks remaining")
+          -- A task that throws must not end the worker, or everything
+          -- queued after it waits until the server restarts.
+          -- Asynchronous exceptions still end it, via @handler@.
+          result <- try (doTask @key queue k)
+          let remaining = show (Foldable.length ks + sum (fmap Foldable.length rest)) <> " tasks remaining"
+          case result of
+            Left (e :: SomeException)
+              | Just (_ :: SomeAsyncException) <- fromException e -> throwIO e
+              | otherwise -> alog ERROR ("Failed " <> show k <> ": " <> show e <> ", " <> remaining)
+            Right _ -> alog INFO ("Completed " <> show k <> ", " <> remaining)
           task chan rest ks
 #if 1
     handler :: SomeException -> IO ()

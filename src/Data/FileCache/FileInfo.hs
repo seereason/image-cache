@@ -9,10 +9,11 @@ module Data.FileCache.FileInfo
   , heifTestInput
   ) where
 
-import Control.Exception (IOException)
+import Control.Exception (IOException, SomeException)
+import Control.Monad.Catch (MonadCatch)
 import Control.Lens ( view, Field2(_2) )
 import Control.Monad.Except (MonadError)
-import Control.Monad.Reader (liftIO, MonadIO)
+import Control.Monad.Reader (MonadIO)
 import Data.ByteString.Lazy as BS ( ByteString, toStrict )
 import Data.FileCache.FileError (FileError(NoShapeFromPath))
 import Data.FileCache.ImageCrop (Rotation(..))
@@ -24,7 +25,7 @@ import Data.Text as Text ( Text, unlines )
 import Data.Text.Encoding (decodeUtf8)
 import Data.Typeable (typeOf)
 import GHC.Stack (HasCallStack)
-import SeeReason.Errors (Member, OneOf, throwMember)
+import SeeReason.Errors (ConvertError, fromIO, Member, OneOf, throwMember)
 import Prelude hiding (show)
 import SeeReason.LogServer (alog, alogDrop, Priority(DEBUG, ERROR))
 -- import System.Exit (ExitCode(ExitSuccess, ExitFailure))
@@ -33,9 +34,9 @@ import Text.Parsec as Parsec
     ( (<|>), char, choice, digit, many, many1, sepBy, spaces, try, parse, string, noneOf )
 import Text.Parsec.Text ( Parser )
 
-instance (MonadIO m, MonadError (OneOf e) m, Member IOException e, Member FileError e) => HasImageShapeM m BS.ByteString where
+instance (MonadIO m, MonadCatch m, MonadError (OneOf e) m, ConvertError SomeException (Either SomeException (OneOf e)), Member IOException e, Member FileError e) => HasImageShapeM m BS.ByteString where
   imageShapeM bytes = fileInfoFromPath Nothing ("-", bytes)
-instance (MonadIO m, MonadError (OneOf e) m, Member IOException e, Member FileError e) => HasImageShapeM m (FilePath, BS.ByteString) where
+instance (MonadIO m, MonadCatch m, MonadError (OneOf e) m, ConvertError SomeException (Either SomeException (OneOf e)), Member IOException e, Member FileError e) => HasImageShapeM m (FilePath, BS.ByteString) where
   imageShapeM (path, input) = fileInfoFromPath Nothing (path, input)
 
 {-
@@ -48,15 +49,15 @@ fileCommand (Temporary path) =
 -- | Helper function to learn the 'FileType' of a file by running
 -- @file -b@.
 fileInfoFromBytes ::
-  forall e m. (MonadIO m, MonadError (OneOf e) m, Member FileError e, HasCallStack)
+  forall e m. (MonadIO m, MonadCatch m, MonadError (OneOf e) m, ConvertError SomeException (Either SomeException (OneOf e)), Member FileError e, HasCallStack)
   => BS.ByteString -> m ImageShape
 fileInfoFromBytes bytes = fileInfoFromPath Nothing ("-", bytes)
 
 fileInfoFromPath ::
-  forall e m. (MonadIO m, MonadError (OneOf e) m, Member FileError e, HasCallStack)
+  forall e m. (MonadIO m, MonadCatch m, MonadError (OneOf e) m, ConvertError SomeException (Either SomeException (OneOf e)), Member FileError e, HasCallStack)
   => Maybe FileType -> (FilePath, BS.ByteString) -> m ImageShape
 fileInfoFromPath mtyp (path, input) =
-  liftIO (LL.readProcessWithExitCode "file" ["-b", "-"] input) >>=
+  fromIO (LL.readProcessWithExitCode "file" ["-b", "-"] input) >>=
   (fileInfoFromOutput mtyp path . decodeUtf8 . toStrict . view _2)
   where
     cmd = "file"

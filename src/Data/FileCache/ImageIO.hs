@@ -76,7 +76,7 @@ import SeeReason.Errors as Err ( throwMember, Member, OneOf)
 
 -- | Convert various things to byte strings
 class MakeByteString a where
-  makeByteString :: (MonadIO m, Member FileError e, MonadError (OneOf e) m, HasCallStack) => a -> m BS.ByteString
+  makeByteString :: (MonadIO m, MonadCatch m, Member FileError e, MonadError (OneOf e) m, ConvertError SomeException (Either SomeException (OneOf e)), HasCallStack) => a -> m BS.ByteString
 
 instance MakeByteString BS.ByteString where
   -- makeByteString :: (Applicative m, HasCallStack) => BS.ByteString -> m BS.ByteString
@@ -84,7 +84,7 @@ instance MakeByteString BS.ByteString where
 
 instance MakeByteString FilePath where
   -- makeByteString :: (MonadIO m, HasCallStack) => FilePath -> m BS.ByteString
-  makeByteString path = liftIO (BS.readFile path)
+  makeByteString path = fromIO (BS.readFile path)
     where _ = callStack
 
 instance MakeByteString CreateProcess where
@@ -99,7 +99,7 @@ instance MakeByteString (CreateProcess, InputOutput) where
 instance MakeByteString (CreateProcess, BS.ByteString) where
   -- makeByteString :: (MonadIO m, Member FileError e, MonadError (OneOf e) m, HasCallStack) => (CreateProcess, BS.ByteString) -> m BS.ByteString
   makeByteString (cmd, input) = do
-    (code, bytes, _err) <- liftIO (readCreateProcessWithExitCode' cmd input)
+    (code, bytes, _err) <- fromIO (readCreateProcessWithExitCode' cmd input)
     case code of
       ExitSuccess -> return bytes
       ExitFailure _ ->
@@ -112,7 +112,7 @@ instance MakeByteString URI where
   makeByteString uri = do
     let cmd = proc "curl" ["-s", uriToString id uri ""]
     (code, bytes, _err) <-
-      liftIO $ readCreateProcessWithExitCode' cmd BS.empty
+      fromIO $ readCreateProcessWithExitCode' cmd BS.empty
     case code of
       ExitSuccess -> return bytes
       _ -> throwMember $
@@ -125,17 +125,17 @@ instance MakeByteString URI where
 -- | Try to create a version of an image with its orientation
 -- corrected based on the EXIF orientation flag.  If the image is
 -- already upright this will return Nothing.
---
--- Note that the compiler reports "Redundant constraint: MonadError
--- (OneOf e) m", but in fact its not redundant.
+-- A 'FileError' from 'normalizeOrientationCode' also gives Nothing,
+-- but an IO exception, such as exiftran not being installed, is
+-- thrown in @m@.
 uprightImage' ::
-  forall m. (MonadIO m)
+  forall e m. (MonadIO m, MonadCatch m, MonadError e m, ConvertError SomeException (Either SomeException e), HasCallStack)
   => InputOutput
   -> m (Maybe InputOutput)
 uprightImage' (Bytes bs) =
-  liftIO $ either (\(_ :: FileError) -> Nothing) (Just . Bytes) <$> runExceptT (normalizeOrientationCode bs)
+  fromIO $ either (\(_ :: FileError) -> Nothing) (Just . Bytes) <$> runExceptT (normalizeOrientationCode bs)
 uprightImage' (Temporary path) =
-  liftIO $ BS.readFile path >>= uprightImage' . Bytes
+  fromIO (BS.readFile path) >>= uprightImage' . Bytes
 
 -- | Given a bytestring containing a JPEG file, examine the EXIF
 -- orientation flag and if it is something other than 1 transform the
@@ -373,7 +373,7 @@ scaleImage' _tmp sc input typ | False = do
 -}
 scaleImage' tmp sc input typ = do
   -- handle (\(e :: IOException) -> throwMember e) $ do
-    liftIO $ createDirectoryIfMissing True tmp
+    fromIO $ createDirectoryIfMissing True tmp
     alogDrop id DEBUG ("sc=" <> show sc)
     -- Some, maybe a lot of unnecessary reading and writing here.  What
     -- if the bytestring argument was just read from a file?  Or the
@@ -446,7 +446,7 @@ trimImage' _ _ PDF = throwMember @_ @e $ CannotCrop PDF
 trimImage' _ _ CSV = throwMember @_ @e $ CannotCrop CSV
 trimImage' _ _ Unknown = throwMember @_ @e $ CannotCrop Unknown
 trimImage' tmp input typ = do
-  liftIO $ createDirectoryIfMissing True tmp
+  fromIO $ createDirectoryIfMissing True tmp
   case input of
     Temporary inpath -> trim inpath
     Bytes bytes ->

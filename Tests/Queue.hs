@@ -12,19 +12,24 @@ import Test.HUnit
 
 -- | Tasks that record their key as they run.  Task 1 waits at the
 -- gate, so that whatever is queued meanwhile is waiting when it ends.
+-- Task 13 throws.
 data Recorder = Recorder (IORef [Int]) (MVar ())
 
 instance DoTask Int Recorder where
   type TaskResult Int = ()
   doTask (Recorder done gate) k = do
     when (k == 1) (readMVar gate)
+    when (k == 13) (ioError (userError "task 13"))
     modifyIORef done (k :)
   pollTask _ _ = pure Incomplete
 
+queueTests :: Test
+queueTests = TestList [turnsTest, failureTest]
+
 -- | A batch queued while another is running gets the next turn, and
 -- after that the two alternate.
-queueTests :: Test
-queueTests = TestCase $ do
+turnsTest :: Test
+turnsTest = TestCase $ do
   done <- newIORef []
   gate <- newEmptyMVar
   TaskQueue chan _ <- startTaskQueue (Recorder done gate)
@@ -34,10 +39,21 @@ queueTests = TestCase $ do
   putMVar gate ()
   order <- finished done 7 (500 :: Int)
   assertEqual "batches take turns" [1, 101, 2, 102, 3, 4, 5] order
-  where
-    finished :: IORef [Int] -> Int -> Int -> IO [Int]
-    finished done n tries = do
-      ks <- readIORef done
-      if length ks >= n || tries == 0
-        then pure (reverse ks)
-        else threadDelay 10000 >> finished done n (tries - 1)
+
+-- | A task that throws does not stop the worker.
+failureTest :: Test
+failureTest = TestCase $ do
+  done <- newIORef []
+  gate <- newEmptyMVar
+  TaskQueue chan _ <- startTaskQueue (Recorder done gate)
+  atomically $ writeTQueue chan [12, 13, 14]
+  atomically $ writeTQueue chan [201]
+  order <- finished done 3 (500 :: Int)
+  assertEqual "the queue survives a failed task" [12, 201, 14] order
+
+finished :: IORef [Int] -> Int -> Int -> IO [Int]
+finished done n tries = do
+  ks <- readIORef done
+  if length ks >= n || tries == 0
+    then pure (reverse ks)
+    else threadDelay 10000 >> finished done n (tries - 1)

@@ -44,7 +44,7 @@ import Control.Exception (fromException, IOException, SomeException)
 import Control.Lens ( Field1(_1), has, _Left, _Right, over )
 import Control.Monad (foldM, msum, unless, when)
 import Control.Monad.Except ({-ExceptT,-} liftEither, runExceptT)
-import Control.Monad.Reader (ask, liftIO{-, ReaderT, runReaderT-})
+import Control.Monad.Reader (ask{-, ReaderT, runReaderT-})
 import qualified Data.ByteString.Lazy as BS ( ByteString, length, readFile )
 import Data.ByteString.UTF8 as UTF8 ()
 import Data.Digest.Pure.MD5 ( md5 )
@@ -77,7 +77,7 @@ import Data.Set as Set ( member, Set, toList )
 import Data.Text as T ( Text, pack )
 -- import GHC.Stack (callStack, HasCallStack)
 import Prelude hiding (length)
-import SeeReason.Errors ( ConvertError(convertError), Member, OneOf, put1, throwMember, tryMember )
+import SeeReason.Errors ( ConvertError(convertError), fromIO, Member, OneOf, put1, throwMember, tryMember )
 import SeeReason.Log ( alog, alogDrop )
 import System.Directory ( createDirectoryIfMissing, doesFileExist, renameFile )
 import System.FilePath ((</>), takeDirectory)
@@ -275,7 +275,7 @@ cacheImageShape flags key (Just (Right (ImageFileReady img@ImageReady{..}))) = d
   -- Final validation - does the file we are supposed to have
   -- created in the previous case actually exist?
   path <- fileCachePath (ImagePath key)
-  liftIO (doesFileExist path) >>= \case
+  fromIO (doesFileExist path) >>= \case
     False -> do
       alog INFO ("missing cache file: " <> prettyShow key <> " -> " <> show path)
       -- Return the shape so the system can regenerate this file
@@ -379,13 +379,13 @@ cacheImageFile key = do
                      path <- fileCachePathIO key
                      -- It appears it was already built and cached.
                      -- But is it actually there?
-                     liftIO (doesFileExist path) >>= \case
+                     fromIO (doesFileExist path) >>= \case
                        True -> pure (Right file) -- smooth sailing
                        False -> do
                          -- Cache file is missing, rebuild it
                          tryMember @FileError (buildImageFile key _imageShape) >>= cachePut key
                          -- did that work?
-                         liftIO (doesFileExist path) >>= \case
+                         fromIO (doesFileExist path) >>= \case
                            True -> alog NOTICE ("Missing image cache file re-created: " <> show path)
                            -- It did not - very bad situation, this will happen every time.
                            False -> alog EMERGENCY ("Unable to re-create missing image cache file: " <> show path)
@@ -433,7 +433,7 @@ buildImageFile key shape = do
                   , _fileExt = fileExtension (_imageShapeType shape) }
   let img = ImageFileReady (ImageReady { _imageFile = file, _imageShape = shape })
   path <- fileCachePathIO (ImageCached key img) -- the rendered key
-  liftIO (doesFileExist path) >>= \case
+  fromIO (doesFileExist path) >>= \case
     False -> installCacheFile path result
     True -> repairDamagedCache path bs
   hardLinkCanonicalImage path key' img bs
@@ -442,10 +442,10 @@ buildImageFile key shape = do
 installCacheFile ::
   forall r e m. ({-MonadCatch m,-} MonadFileCacheWriter r e m, HasCallStack)
   => FilePath -> InputOutput -> m ()
-installCacheFile path (Bytes bs) = liftIO $ do
+installCacheFile path (Bytes bs) = fromIO $ do
   alog DEBUG ("Writing new cache file: " <> show path)
   writeFileReadable path bs
-installCacheFile to (Temporary from) = liftIO $ do
+installCacheFile to (Temporary from) = fromIO $ do
   alog DEBUG ("Moving new cache file: " <> show from <> " -> " <> show to)
   createDirectoryIfMissing True (takeDirectory to)
   renameFile from to
@@ -455,7 +455,7 @@ repairDamagedCache ::
   => FilePath -> BS.ByteString -> m ()
 repairDamagedCache path bs = do
   -- The cached file exists.
-  bs' <- liftIO $ BS.readFile path
+  bs' <- fromIO $ BS.readFile path
   case bs == bs' of
     False -> do
       -- Do we have to worry that this file is in the process of
@@ -464,7 +464,7 @@ repairDamagedCache path bs = do
       alog WARNING ("Replacing damaged cache file: " <> show path <>
                                    " length " <> show (BS.length bs') <>
                                    " -> " <> show (BS.length bs))
-      liftIO $ writeFileReadable path bs
+      fromIO $ writeFileReadable path bs
     True ->
       -- The image file already exists and contains what we
       -- expected.  Is this worth a warning?
@@ -478,14 +478,14 @@ hardLinkCanonicalImage path key' img bs = do
   when (path /= path') $ do
     -- The key contained no-ops, so the returned key is different.
     -- Hard link the returned key to the image file.
-    liftIO (doesFileExist path') >>= \case
+    fromIO (doesFileExist path') >>= \case
       True -> do
-        bs' <- liftIO $ BS.readFile path'
+        bs' <- fromIO $ BS.readFile path'
         unless (bs == bs') $ do
-          liftIO (removeLink path')
-          liftIO (createLink path path')
+          fromIO (removeLink path')
+          fromIO (createLink path path')
       False -> do
-        liftIO (createLink path path')
+        fromIO (createLink path path')
 
 -- | Retrieve the 'ByteString' associated with an 'ImageKey'.
 buildImageBytes ::
@@ -513,14 +513,14 @@ buildImageBytes source key@(ImageScaled sz dpi key') = do
       FileCacheTop top <- fileCacheTop <$> ask
       let tmp = top </> "tmp"
       scaled :: Maybe InputOutput
-        <- liftEither =<< liftIO (runExceptT (scaleImage' tmp (fromRat sc) result (imageType shape)))
+        <- liftEither =<< fromIO (runExceptT (scaleImage' tmp (fromRat sc) result (imageType shape)))
       pure $ maybe (key'', result) (key,) scaled
 buildImageBytes source key@(ImageCropped AutoTrim key') = do
   (key'', result) <- buildImageBytes source key'
   bs <- makeByteString result
   shape <- imageShapeM bs
   FileCacheTop top <- fileCacheTop <$> ask
-  trimmed <- liftEither =<< liftIO (runExceptT (trimImage' (top </> "tmp") result (imageType shape)))
+  trimmed <- liftEither =<< fromIO (runExceptT (trimImage' (top </> "tmp") result (imageType shape)))
   pure $ maybe (key'', result) (key,) trimmed
 buildImageBytes source key@(ImageCropped crop key') = do
   (key'', result) <- buildImageBytes source key'
@@ -534,7 +534,7 @@ lookImageBytes ::
   => a -> m InputOutput
 lookImageBytes a = do
   path <- fileCachePath a
-  Bytes <$> liftIO (BS.readFile path)
+  Bytes <$> fromIO (BS.readFile path)
   where _ = callStack
 
 #if 0
@@ -555,9 +555,7 @@ rebuildImageBytes ::
 rebuildImageBytes source key _typ e | retry e = do
   alog ALERT ("Retrying build of " ++ show key ++ " (e=" ++ show e ++ ")")
   path <- fileCachePath (ImagePath key)
-  -- This and other operations like it may throw an
-  -- IOException - I need LyftIO to make sure this is caught.
-  bs <- liftIO (BS.readFile path)
+  bs <- fromIO (BS.readFile path)
   _cached <- cacheOriginalFile source bs
   return $ Bytes bs
     where
@@ -579,7 +577,7 @@ buildImageBytesFromFile source key csum _typ = do
   -- If we get a cache miss for an ImageOriginal key something
   -- has gone wrong.  Try to rebuild from the file if it exists.
   path <- fileCachePath (ImagePath key)
-  exists <- liftIO (doesFileExist path)
+  exists <- fromIO (doesFileExist path)
   case exists of
     False -> do
       let e = MissingOriginalFile key path

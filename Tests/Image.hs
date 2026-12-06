@@ -117,7 +117,7 @@ imageTests top acid =
         assertEqual "map size" 2 (Map.size _unCacheMap)
     , TestCase $ do
         CacheMap{..} <- query' acid LookMap
-        r <- runReaderT (collectGarbage _unCacheMap) (FileCacheTop "Tests/cache")
+        r <- runAcidT_ (acid, FileCacheTop "Tests/cache") (collectGarbage _unCacheMap)
         -- writeFile "/tmp/gc" (show r)
         let originalIsPNG :: (FilePath, ImageKey) -> Bool
             originalIsPNG (_, key) = case originalKey key of
