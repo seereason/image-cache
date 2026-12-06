@@ -54,8 +54,8 @@ import Data.FileCache.File ( File(File, _fileExt, _fileMessages, _fileChksum, _f
 import Data.FileCache.FileCache ( cacheLook, cachePut, cachePut_, fileCachePath, fileCachePathIO, HasFilePath )
 import Data.FileCache.FileCacheTop ( FileCacheTop(FileCacheTop), fileCacheTop )
 import Data.FileCache.FileError
-  ( FileError(NoShapeFromKey, DamagedOriginalFile, MissingOriginalFile, MissingDerivedEntry,
-              CacheDamageMigrated, MissingOriginalEntry, UnexpectedException), CacheFlag(RetryErrors) )
+  ( FileError(NoShapeFromKey, NoShapeOld, DamagedOriginalFile, MissingOriginalFile, MissingDerivedEntry,
+              CacheDamageMigrated, MissingOriginalEntry, UnexpectedException, IOException), CacheFlag(RetryErrors) )
 import Data.FileCache.ImageCrop ( ImageCrop(AutoTrim) )
 import Data.FileCache.ImageFile ( ImageFile(..), ImageReady(ImageReady, _imageFile, _imageShape) )
 import Data.FileCache.ImageIO ( editImage', InputOutput(Bytes, Temporary), MakeByteString(makeByteString), scaleImage', trimImage', uprightImage' )
@@ -289,17 +289,34 @@ cacheImageShape flags key (Just (Right (ImageFileReady img@ImageReady{..}))) = d
         False -> do
           -- alog DEBUG ("cacheImageShape key=" ++ prettyShow key ++ " (hit)")
           pure $ Right $ ImageFileReady img
-cacheImageShape flags key (Just (Left _))
-  | Set.member RetryErrors flags = do
+cacheImageShape flags key (Just (Left e))
+  | Set.member RetryErrors flags || retryAlways e = do
       -- alog DEBUG ("key=" ++ prettyShow key ++ " (retry)")
-      buildAndCache
-        where
-          buildAndCache :: m (Either FileError ImageFile)
-          buildAndCache =
-            tryMember @FileError (buildImageShape key) >>= cachePut key . over _Right ImageFileShape
-cacheImageShape flag key (Just (Left _e)) = do
-  -- alog DEBUG ("key=" ++ prettyShow key ++ " (e=" <> show e <> ")")
-  cacheImageShape flag key Nothing
+      -- Looking the image up again usually gets the same answer, and
+      -- there is no need to log that to the acid state every time.
+      result <- tryMember @FileError (buildImageShape key)
+      if result == Left e
+        then pure (Left e)
+        else cachePut key (over _Right ImageFileShape result)
+  | otherwise =
+      -- The error stays until someone asks with RetryErrors.  Trying
+      -- again on every lookup meant a report with one image that could
+      -- not be built queued and rebuilt it on each request, and never
+      -- got its PDF.
+      pure (Left e)
+
+-- | Errors that are tried again whatever the flags say.  Some mean
+-- the shape was never computed.  The others are the original's
+-- error, which looking up the original again finds cheaply, and
+-- which has to go away when the original is uploaded again.
+retryAlways :: FileError -> Bool
+retryAlways (NoShapeFromKey _) = True
+retryAlways (NoShapeOld _) = True
+retryAlways CacheDamageMigrated = True
+retryAlways (MissingOriginalEntry _) = True
+retryAlways (MissingOriginalFile _ _) = True
+retryAlways (DamagedOriginalFile _ _) = True
+retryAlways _ = False
 
 -- | Was this image built with more pixels than its key now calls for?
 -- Until 'scaleFromDPI' was capped at 1, a small original asked for at
@@ -383,7 +400,7 @@ cacheImageFile key = do
                        True -> pure (Right file) -- smooth sailing
                        False -> do
                          -- Cache file is missing, rebuild it
-                         tryMember @FileError (buildImageFile key _imageShape) >>= cachePut key
+                         _ <- tryBuild (buildImageFile key _imageShape) >>= cachePut key
                          -- did that work?
                          fromIO (doesFileExist path) >>= \case
                            True -> alog NOTICE ("Missing image cache file re-created: " <> show path)
@@ -392,7 +409,17 @@ cacheImageFile key = do
                          pure (Right file)
                    (ImageFileShape shape') -> do
                      -- Proceed with the build
-                     tryMember @FileError (buildImageFile key shape') >>= cachePut key))
+                     tryBuild (buildImageFile key shape') >>= cachePut key))
+
+-- | Run a build, returning an 'IOException' as well as a 'FileError'
+-- so that either is recorded in the cache.  A failure that is not
+-- recorded leaves the bare shape there, and the build is tried again
+-- on every request.
+tryBuild ::
+  forall r e m a. (MonadFileCache r e m, HasCallStack)
+  => m a -> m (Either FileError a)
+tryBuild build =
+  either (Left . IOException) id <$> tryMember @IOException (tryMember @FileError build)
 
 type E = '[FileError, IOException]
 

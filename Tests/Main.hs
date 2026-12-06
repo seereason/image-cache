@@ -48,6 +48,7 @@ main = do
                , Queue.queueTests
                , Image.stableTests r
                , Image.stableJpegTests r
+               , Image.stickyErrorTests r
                ]
 
 dump :: IO ()

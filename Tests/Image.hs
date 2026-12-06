@@ -11,6 +11,8 @@ import Control.Monad.Reader
 import Data.Acid (AcidState, openLocalStateFrom, closeAcidState)
 import Data.Acid.Abstract (query')
 import Data.FileCache (CacheMap(CacheMap),
+                       CacheFlag(RetryErrors),
+                       FileError(CannotScale, NoShapeFromKey),
                        File(..),
                        FileCacheTop(FileCacheTop),
                        FileSource(Derived, ThePath),
@@ -202,3 +204,28 @@ stableJpegTests r =
         liftIO $ assertEqual "built JPEG figure stays ready" [] (Map.keys needed)
   where
     path = "Tests/data/APR_Logo_Symbol_Black.jpg"
+
+-- | A recorded error is returned as it is, and only RetryErrors has
+-- the image built again.
+stickyErrorTests :: (AcidState CacheMap, FileCacheTop) -> Test
+stickyErrorTests r =
+  TestCase $
+    runAcidT_ r $
+      withLogging DEBUG $ do
+        (key, _file) <- cacheOriginalFile (Just (ThePath path)) path
+        let small = ImageScaled (ImageSize TheArea (1/3) Inches) 100 key
+            e = CannotScale PNG
+        _ <- cachePut small (Left e)
+        kept <- getImageFile [] small
+        liftIO $ assertEqual "recorded error is kept" (Left e) kept
+        again <- getImageFile [] small
+        liftIO $ assertEqual "and kept on the next request" (Left e) again
+        retried <- getImageFile [RetryErrors] small
+        liftIO $ assertEqual "RetryErrors builds the image" True (either (const False) (const True) retried)
+        -- An error that only says the shape was not computed is not kept.
+        let other = ImageScaled (ImageSize TheArea (1/4) Inches) 100 key
+        _ <- cachePut other (Left (NoShapeFromKey other))
+        built <- getImageFile [] other
+        liftIO $ assertEqual "placeholder error is retried" True (either (const False) (const True) built)
+  where
+    path = "Tests/data/APR_Logo_Symbol_Black.png"
