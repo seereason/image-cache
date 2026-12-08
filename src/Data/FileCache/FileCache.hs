@@ -44,12 +44,8 @@ import Data.Text as T ( unpack )
 -- import Debug.Trace (trace)
 import GHC.Generics (Generic)
 import GHC.Stack (callStack, HasCallStack)
-import Control.Exception (onException)
-import qualified Data.ByteString.Lazy as BS (ByteString)
-import System.Directory (createDirectoryIfMissing, doesFileExist, removeFile, renameFile)
-import System.FilePath ( (</>), makeRelative, takeDirectory, takeFileName )
-import System.FilePath.Extra ( writeFileReadable )
-import System.IO (hClose, openTempFile)
+import System.Directory (createDirectoryIfMissing, doesFileExist)
+import System.FilePath ( (</>), makeRelative, takeDirectory )
 import Web.Routes ( toPathInfo )
 
 #if !__GHCJS__ && !(defined(javascript_HOST_ARCH) || defined(wasm32_HOST_ARCH))
@@ -60,6 +56,12 @@ import SeeReason.Errors (fromIO)
 import Data.FileCache.Acid
 import System.FilePath.Find as Find ((==?), always, fileType, find)
 import qualified System.FilePath.Find as Find (FileType(RegularFile))
+import Control.Exception (onException)
+import qualified Data.ByteString.Lazy as BS (ByteString)
+import System.Directory (removeFile, renameFile)
+import System.FilePath (takeFileName)
+import System.FilePath.Extra ( writeFileReadable )
+import System.IO (hClose, openTempFile)
 #endif
 
 -- * FileCacheTop
@@ -234,6 +236,7 @@ collectGarbage mp = do
             False -> pure classified
 #endif
 
+#if !__GHCJS__ && !(defined(javascript_HOST_ARCH) || defined(wasm32_HOST_ARCH))
 -- | Write a cache file by way of a temporary file in its directory,
 -- renamed into place, so the file at @path@ is never open for writing.
 -- GHC lets one handle at a time write a file and none read it
@@ -252,3 +255,4 @@ writeCacheFile path bs = do
   hClose h
   (writeFileReadable tmp bs >> renameFile tmp path) `onException` removeFile tmp
   where _ = callStack
+#endif
