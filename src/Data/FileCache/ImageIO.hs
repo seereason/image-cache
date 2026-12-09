@@ -12,16 +12,12 @@ module Data.FileCache.ImageIO
   , vips_resize
   ) where
 
-import Codec.Picture.Jpg (decodeJpegWithMetadata)
-import Codec.Picture.Metadata (Keys(Exif), lookup)
-import Codec.Picture.Metadata.Exif (ExifTag(TagOrientation))
 import Control.Exception ( IOException, SomeException )
-import Control.Lens (preview, _Right, _2, to, _Just)
 import Control.Monad.Catch (MonadCatch{-, MonadMask-})
 import Control.Monad.Except (ExceptT, MonadError(throwError), runExceptT)
 import Control.Monad.Trans (MonadIO(liftIO))
-import Data.Generics.Sum (_Ctor)
-import qualified Data.ByteString.Lazy as BS ( ByteString, empty, hPutStr, readFile, toStrict )
+import Data.FileCache.Exif (exifOrientation)
+import qualified Data.ByteString.Lazy as BS ( ByteString, empty, hPutStr, readFile )
 import Data.Char ( isSpace )
 import Data.Default ( def )
 import Data.FileCache.CommandError ( CommandInfo(..) )
@@ -156,7 +152,9 @@ uprightImage' (Temporary path) =
 -- Just 1
 normalizeOrientationCode :: BS.ByteString -> ExceptT FileError IO BS.ByteString
 normalizeOrientationCode bs = do
-  case preview (_Right . _2 . to (Codec.Picture.Metadata.lookup (Exif TagOrientation)) . _Just . _Ctor @"ExifShort") (decodeJpegWithMetadata (BS.toStrict bs)) of
+  -- Read from the file's header ('exifOrientation').  JuicyPixels gave
+  -- the same answer, after decoding the whole image to give it.
+  case exifOrientation bs of
     Just 2 -> transform ["-F"] -- ["-flip", "horizontal"]
     Just 3 -> transform ["-1"] -- ["-rotate", "180"]
     Just 4 -> transform ["-f"] -- ["-flip", "vertical"]

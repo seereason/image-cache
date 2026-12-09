@@ -90,6 +90,7 @@ Library
   Hs-Source-Dirs: src
   Exposed-Modules:
     Data.FileCache.Background
+    Data.FileCache.Exif
     Data.FileCache.FileCache
     Data.FileCache.FileCacheTop
     Data.FileCache.LogException
