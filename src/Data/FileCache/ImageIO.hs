@@ -173,7 +173,8 @@ normalizeOrientationCode bs = do
         liftIO $ hFlush handle
         liftIO $ hClose handle
         let cp = proc "exiftran" (["-i"] <> args <> [path])
-        (result, _out, err) <- liftIO $ BS.readCreateProcessWithExitCode cp bs
+        -- exiftran works on the file; it reads nothing from its input.
+        (result, _out, err) <- liftIO $ BS.readCreateProcessWithExitCode cp BS.empty
         case result of
           ExitSuccess -> liftIO $ BS.readFile path
           ExitFailure _ -> throwError $ fromString @FileError (show (CommandFailure [CommandErr err, CommandCreateProcess cp, CommandExitCode result]))
@@ -403,9 +404,6 @@ scaleImage' tmp sc input typ = do
           Bytes bytes -> do
             withTempFile tmp "input.XXXXXXXXXX" $ \inpath inh -> do
               fromIO $ BS.hPutStr inh bytes >> hFlush inh >> hClose inh
-              let cmd = proc "ls" ["-l", tmp]
-              (_code, _out, _err) <- fromIO $ readCreateProcessWithExitCode cmd ""
-              -- fromIO $ alog INFO (LL.showCreateProcessForUser cmd <> " -> " <> show out)
               alog DEBUG ("writeResult " <> show inpath)
               writeResult inpath
   where

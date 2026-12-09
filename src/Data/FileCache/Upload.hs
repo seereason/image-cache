@@ -12,7 +12,7 @@ module Data.FileCache.Upload
 import Control.Monad ( unless )
 import Control.Monad.RWS ( liftIO, MonadState, modify )
 import qualified Data.ByteString.Lazy as BS (ByteString, empty)
-import Data.Digest.Pure.MD5 ( md5 )
+import Data.FileCache.MD5 ( md5Hex )
 import Data.FileCache.CacheMap ( ImageCached(ImageCached) )
 import Data.FileCache.File
 import Data.FileCache.FileCache ( fileCachePath, fileCachePathIO, cachePut_, writeCacheFile )
@@ -94,7 +94,7 @@ buildOriginalImage ::
   -> m ImageReady
 buildOriginalImage source x = do
   bs <- makeByteString x
-  let csum = T.pack $ show $ md5 bs
+  let csum = md5Hex bs
   imageShapeM (source, bs) >>= \case
 #if 0
     -- Even if the rect is an error message the image is returned,

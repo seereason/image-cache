@@ -47,7 +47,7 @@ import Control.Monad.Except ({-ExceptT,-} liftEither, runExceptT)
 import Control.Monad.Reader (ask{-, ReaderT, runReaderT-})
 import qualified Data.ByteString.Lazy as BS ( ByteString, length, readFile )
 import Data.ByteString.UTF8 as UTF8 ()
-import Data.Digest.Pure.MD5 ( md5 )
+import Data.FileCache.MD5 ( md5Hex )
 import Data.FileCache.Background ( HasTasks, queueTasks )
 import Data.FileCache.CacheMap ( ImageCached(ImageCached) )
 import Data.FileCache.File ( File(File, _fileExt, _fileMessages, _fileChksum, _fileSource), FileSource(Derived, ThePath), HasFileExtension(..) )
@@ -260,7 +260,13 @@ cacheImageShape ::
   -> m (Either FileError ImageFile)
 cacheImageShape _ key Nothing = do
   -- alog DEBUG ("key=" ++ prettyShow key ++ " (miss)")
-  cachePut_ key (Left (NoShapeFromKey key))
+  -- A placeholder used to be written here first, an error to be
+  -- replaced by the shape a moment later.  Every write waits for the
+  -- disk, and a document with hundreds of new images made two of them
+  -- for each before it could answer.  If working out the shape fails
+  -- with a FileError that is what gets written; if it throws anything
+  -- else nothing is, and the next lookup starts here again, which is
+  -- what the placeholder amounted to ('retryAlways').
   buildAndCache
     where
       buildAndCache :: m (Either FileError ImageFile)
@@ -458,7 +464,7 @@ buildImageFile key shape = do
   -- key' may differ from key due to removal of no-ops.  If so we hard
   -- link the corresponsing image files so both keys work.
   let file = File { _fileSource = Derived
-                  , _fileChksum = T.pack $ show $ md5 bs
+                  , _fileChksum = md5Hex bs
                   , _fileMessages = []
                   , _fileExt = fileExtension (_imageShapeType shape) }
   let img = ImageFileReady (ImageReady { _imageFile = file, _imageShape = shape })
@@ -615,7 +621,7 @@ buildImageBytesFromFile source key csum _typ = do
       throwMember e
     True -> do
       bs <- makeByteString path
-      let csum' = T.pack $ show $ md5 bs
+      let csum' = md5Hex bs
       case csum' == csum of
         False -> do
           let e = DamagedOriginalFile key path
