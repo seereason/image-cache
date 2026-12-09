@@ -10,6 +10,8 @@ module Data.FileCache.Background
   , HasTasks
   , startTaskQueue
   , startTaskQueueWith
+  , stopTaskQueue
+  , withTaskQueue
   , enqueueTasks
   , taskCounts
   , DoTask(doTask, pollTask, TaskResult)
@@ -19,13 +21,13 @@ module Data.FileCache.Background
   , MonadFromIO
   ) where
 
-import Control.Concurrent as IO (ThreadId{-, threadDelay-})
+import Control.Concurrent as IO (killThread, ThreadId{-, threadDelay-})
 import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, readTVar, readTVarIO, retry, TVar, writeTVar)
 import Control.Concurrent.Thread (forkIO, Result)
 import Control.Exception ({-AsyncException(ThreadKilled),-} catch, fromException, SomeAsyncException, throwIO, try)
 import Control.Lens
-import Control.Monad (unless)
-import Control.Monad.Catch (MonadCatch, SomeException)
+import Control.Monad (unless, void)
+import Control.Monad.Catch (bracket, MonadCatch, MonadMask, SomeException)
 import Control.Monad.Except (MonadError)
 import Control.Monad.Reader (ask, MonadReader)
 import Control.Monad.Trans (liftIO, MonadIO)
@@ -167,6 +169,27 @@ startTaskQueueWith count queue = do
     handler e = do
       alog INFO ("task queue: e=" <> show e)
       throwIO e
+
+-- | Kill the queue's workers and wait until they have all stopped.  A
+-- task cut off part way is simply not done, and will be again when it
+-- is next asked for.
+stopTaskQueue :: TaskQueue key -> IO ()
+stopTaskQueue tq = do
+  mapM_ (killThread . fst) (_taskThreads tq)
+  mapM_ (void . snd) (_taskThreads tq)
+
+-- | Run the task queue for the duration of an action, and stop it
+-- before returning.  Left running, its workers go on through the queue
+-- after whatever the tasks use (the cache database, the directories
+-- they write into) has been closed or removed.
+withTaskQueue ::
+  forall key queue m r.
+  (DoTask key queue, Ord key, Show key, MonadIO m, MonadMask m, HasCallStack)
+  => queue
+  -> (TaskQueue key -> m r)
+  -> m r
+withTaskQueue queue =
+  bracket (liftIO (startTaskQueue queue)) (liftIO . stopTaskQueue)
 
 -- | The task a worker that accepts priorities from @least@ up should
 -- run next, moved from waiting to running.
