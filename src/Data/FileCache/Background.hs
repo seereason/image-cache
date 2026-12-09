@@ -24,6 +24,7 @@ module Data.FileCache.Background
 import Control.Concurrent as IO (killThread, ThreadId{-, threadDelay-})
 import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, readTVar, readTVarIO, retry, TVar, writeTVar)
 import Control.Concurrent.Thread (forkIO, Result)
+import GHC.Conc (getNumProcessors)
 import Control.Exception ({-AsyncException(ThreadKilled),-} catch, fromException, SomeAsyncException, throwIO, try)
 import Control.Lens
 import Control.Monad (unless, void)
@@ -120,18 +121,24 @@ class DoTask key queue | queue -> key where
   doTask :: HasCallStack => queue -> key -> IO (TaskResult key)
   pollTask :: HasCallStack => queue -> key -> IO (TaskStatus (TaskResult key))
 
--- | 'startTaskQueueWith' three workers.
+-- | 'startTaskQueueWith' a worker for each processor the machine has,
+-- and no fewer than three.  What the tasks do is mostly run other
+-- programs -- to scale an image, to typeset a document -- so it is
+-- the processors that limit how many are worth running at once, not
+-- the capabilities of this program's runtime.
 startTaskQueue ::
   forall key queue. (DoTask key queue, Ord key, Show key, HasCallStack)
   => queue
   -> IO (TaskQueue key)
-startTaskQueue = startTaskQueueWith 3
+startTaskQueue queue = do
+  processors <- getNumProcessors
+  startTaskQueueWith (max 3 processors) queue
 
 -- | Fork worker threads into the background that loop forever taking
 -- the most urgent task and running it.  When there is more than one
--- worker the first takes only 'Requested' tasks, so that prebuilding
--- never occupies them all and a request waits at most for the tasks
--- of other requests.
+-- worker a third of them, and at least one, take only 'Requested'
+-- tasks, so that prebuilding never occupies them all and a request
+-- waits at most for the tasks of other requests.
 startTaskQueueWith ::
   forall key queue. (DoTask key queue, Ord key, Show key, HasCallStack)
   => Int
@@ -143,7 +150,8 @@ startTaskQueueWith count queue = do
   TaskQueue pending <$> mapM (\least -> forkIO (worker pending least `catch` handler)) leasts
   where
     leasts :: [TaskPriority]
-    leasts = take (max 1 count) ((if count > 1 then [Requested] else []) <> repeat minBound)
+    leasts = take (max 1 count) (replicate reserved Requested <> repeat minBound)
+    reserved = if count > 1 then max 1 (count `div` 3) else 0
     -- This is the background task.  It is limited to IO by forkIO.
     worker :: TVar (Pending key) -> TaskPriority -> IO ()
     worker pending least = do
