@@ -31,15 +31,15 @@ import Text.PrettyPrint.HughesPJClass ( text, Pretty(pPrint) )
 
 instance SafeCopy IOException where
   putCopy (IOError _ t l d e p) = putCopy (t, l, d, e, p)
-  getCopy = contain $ do get1 <- getSafeGet
-                         get2 <- getSafeGet
-                         get3 <- getSafeGet
-                         get4 <- getSafeGet
-                         (t :: IOErrorType) <- get1
-                         (l :: String) <- get2
-                         (d :: String) <- get2
-                         (e :: Maybe CInt) <- get3
-                         (p :: Maybe FilePath) <- get4
+  -- Reads what 'putCopy' writes: the tuple's five fields, each with
+  -- its own version tag in front of it.  This used to read the tags
+  -- first and the fields after, which could read nothing 'putCopy'
+  -- had written.
+  getCopy = contain $ do (t :: IOErrorType) <- safeGet
+                         (l :: String) <- safeGet
+                         (d :: String) <- safeGet
+                         (e :: Maybe CInt) <- safeGet
+                         (p :: Maybe FilePath) <- safeGet
                          return $ IOError Nothing t l d e p
 instance Ord IOException where
   compare (IOError _ t1 l1 d1 e1 p1) (IOError _ t2 l2 d2 e2 p2) =
