@@ -358,14 +358,14 @@ scaleImage' _tmp sc input typ | False = do
         scaler = showCommandForUser "pnmscale" [showFFloat (Just 6) sc ""]
         -- To save space, build a jpeg here rather than the original file type.
         encoder = case typ of
-                    GIF -> showCommandForUser {-"ppmtogif"-} "cjpeg" []
-                    HEIC -> showCommandForUser "cjpeg" []
-                    JPEG -> showCommandForUser "cjpeg" []
+                    GIF -> showCommandForUser {-"ppmtogif"-} "pnmtojpeg" []
+                    HEIC -> showCommandForUser "pnmtojpeg" []
+                    JPEG -> showCommandForUser "pnmtojpeg" []
                     PDF -> error "scaleImage' - Unexpected file type"
                     CSV -> error "scaleImage' - Unexpected file type"
-                    PNG -> showCommandForUser {-"pnmtopng"-} "cjpeg" []
-                    PPM -> showCommandForUser {-"cat"-} "cjpeg" []
-                    TIFF -> showCommandForUser "cjpeg" []
+                    PNG -> showCommandForUser {-"pnmtopng"-} "pnmtojpeg" []
+                    PPM -> showCommandForUser {-"cat"-} "pnmtojpeg" []
+                    TIFF -> showCommandForUser "pnmtojpeg" []
                     Unknown -> error "scaleImage' - Unexpected file type"
         cmd = intercalate " | " [decoder, scaler, encoder]
     (Just . Bytes) <$> makeByteString (shell cmd, input)
@@ -557,7 +557,7 @@ convert GIF PPM = [pathOrStdin "giftopnm" []]
 -- Transparent pixels become white, as they look on the page.  Without
 -- -mix pngtopnm keeps whatever colour they hold, often black.
 convert PNG PPM = [pathOrStdin "pngtopnm" ["-mix", "-background", "white"]]
-convert PPM JPEG = [pathOrStdin "cjpeg" []]
+convert PPM JPEG = [pathOrStdin "pnmtojpeg" []]
 convert PPM GIF = [pathOrStdin "ppmtogif" []]
 convert PPM PNG = [pathOrStdin "pnmtopng" []]
 convert PNG x = convert PNG PPM ++ convert PPM x
